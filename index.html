@@ -22,6 +22,9 @@
       deleteDoc, doc, serverTimestamp, setDoc, getDoc
     } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 
+    /* サイト本体（公開サイト）のベースURL。管理画面はサブドメインで動くため固定 */
+    const SITE_BASE = "https://ankatsu-sumoto.com";
+
     const firebaseConfig = {
       apiKey:            "AIzaSyC4HUWd4c5_fdgA-k34i1uthozfqYcRn9A",
       authDomain:        "ankatsu-d4816.firebaseapp.com",
@@ -2789,7 +2792,7 @@ function setArtTab(t){ artTab = t; renderArticles(document.getElementById('art-s
 function copyUnlistedLink(id){
   var a = articles.find(function(x){ return x.id===id; });
   if (!a) return;
-  var url = location.origin + location.pathname.replace('admin.html','index.html') + '#article/' + encodeURIComponent(a.slug||a.id);
+  var url = SITE_BASE + '/#article/' + encodeURIComponent(a.slug||a.id);
   var text = url + (a.accessPassword ? '\nパスワード: ' + a.accessPassword : '');
   if (navigator.clipboard && navigator.clipboard.writeText) {
     navigator.clipboard.writeText(text).then(function(){ toast('リンクとパスワードをコピーしました 📋'); });
@@ -3164,7 +3167,7 @@ async function approveSubmission(id, mode) {
       title: d.title,
       category: d.category,
       published_at: new Date().toLocaleString('ja-JP'),
-      article_url: location.origin + location.pathname.replace('admin.html', 'index.html') + '#article/' + encodeURIComponent(d.slug),
+      article_url: SITE_BASE + '/#article/' + encodeURIComponent(d.slug),
       edit_summary: editSummary,
       body: (d.body || '').replace(/<[^>]*>/g, '').slice(0, 800)
     });
@@ -3291,7 +3294,7 @@ async function changeAccountRole(id) {
   } catch(e) { toast('役職の保存に失敗: '+e.message, 'error'); }
 }
 
-function registerUrl() { return location.origin + location.pathname.replace('admin.html', 'register.html'); }
+function registerUrl() { return SITE_BASE + '/register.html'; }
 
 // ---- 投稿者ロール用：ダッシュボード（審査状況の確認・追加確認への回答・投稿導線） ----
 function renderContributorDashboard() {
@@ -5892,7 +5895,7 @@ function previewSpecialPage() {
   if (!slug) { toast('スラッグを入力してから保存し、プレビューしてください', 'warn'); return; }
   if (!spCurrentId) { toast('先に保存してからプレビューしてください', 'warn'); return; }
   if (document.getElementById('spg-status').value !== 'published') { toast('プレビューは「公開」状態で保存した場合のみ見られます（下書き中は非公開サイトからは見えません）', 'warn'); return; }
-  window.open(location.origin + location.pathname.replace('admin.html', 'index.html') + '#special/' + encodeURIComponent(slug), '_blank');
+  window.open(SITE_BASE + '/#special/' + encodeURIComponent(slug), '_blank');
 }
 
 // ---- ブロック一覧の描画 ----
@@ -6918,7 +6921,7 @@ function confirmAiChatArticle(draft, doPost, wrapEl) {
     })
     .then(function (ref) {
       queueTranslations(ref.id, newData, null, true);
-      var articleUrl = location.origin + location.pathname.replace('admin.html', 'index.html') + '#article/' + encodeURIComponent(newData.slug);
+      var articleUrl = SITE_BASE + '/#article/' + encodeURIComponent(newData.slug);
       resultEl.style.color = 'var(--green)';
       resultEl.innerHTML = '✅ ストックに保存しました' + (newData.thumbnail ? '（アイキャッチ画像つき）' : '') + '　「📅 定期配信」で枠に入れると公開されます';
       pushAiChatFunctionResponse('propose_article', { ok: true, posted: true, id: ref.id, title: newData.title, url: articleUrl });
@@ -7653,7 +7656,7 @@ async function rvCall(p) {
   return j;
 }
 function rvJp(k) { var d = new Date(k + 'T00:00:00'); return (d.getMonth() + 1) + '/' + d.getDate() + '(' + DLV_WD[d.getDay()] + ')'; }
-function rvSiteBase() { return location.origin + location.pathname.replace('admin.html', 'index.html'); }
+function rvSiteBase() { return SITE_BASE + '/'; }
 function rvArticleUrl(a) { return rvSiteBase() + '#article/' + encodeURIComponent(a.slug || a.id); }
 
 // ---------- 記事フォームから依頼 ----------
@@ -7668,7 +7671,7 @@ async function rvSendFromForm(noMail) {
   try {
     var res = await rvCall({ type:'review_create', articleId:editingId, title:d.title, body:d.body, thumbnail:d.thumbnail, slug:d.slug,
       email:email, company:company, weekdays:dlv.weekdays, siteBase:rvSiteBase(), noMail: !!noMail,
-      pageUrl: location.origin + location.pathname.replace('admin.html', 'article-confirm.html') });
+      pageUrl: SITE_BASE + '/article-confirm.html' });
     if (res && res.noMail && res.text) {
       st.textContent = '📋 文面を用意しました（メールは送っていません）';
       rvShowCopy(res.text);
