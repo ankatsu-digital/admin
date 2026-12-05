@@ -750,6 +750,14 @@
                   <input id="f-push" type="checkbox" checked />
                   <label for="f-push">🔔 公開時にプッシュ通知を送る（アプリの通知）</label>
                 </div>
+                <div class="crow" style="margin-top:.45rem">
+                  <label for="f-push-type" style="font-size:.82rem;color:var(--muted)">通知の文面</label>
+                  <select id="f-push-type" class="finput" style="max-width:220px">
+                    <option value="auto">自動（初回は新規・送信済みなら更新）</option>
+                    <option value="new">新規記事として</option>
+                    <option value="update">更新記事として</option>
+                  </select>
+                </div>
                 <div class="crow">
                   <input id="f-newsletter" type="checkbox" checked />
                   <label for="f-newsletter">📧 公開時にメールマガジンを配信する（自由配信のみ。ストック・予備は枠の公開日の「まとめメール」で配信）</label>
@@ -1279,10 +1287,24 @@
             <label class="flabel">タップ先URL（空欄ならトップページ）</label>
             <input class="finput" id="push-url" placeholder="https://ankatsu-sumoto.com/..." style="width:100%" />
           </div>
+          <div style="margin-top:.75rem">
+            <label class="flabel">画像URL（任意・Androidのみ表示）</label>
+            <input class="finput" id="push-image" placeholder="https://...（空欄なら画像なし）" style="width:100%" />
+          </div>
+          <div style="margin-top:.75rem">
+            <label class="flabel">予約送信（任意）</label>
+            <input class="finput" id="push-when" type="datetime-local" style="width:100%" />
+            <div class="fhint">日時を入れると、その時刻に自動で送ります（5分おきにチェック）。空欄なら「送信する」で今すぐ送信します。</div>
+          </div>
           <div style="margin-top:1.1rem;display:flex;gap:.75rem;align-items:center;flex-wrap:wrap">
             <button class="btn btn-g" onclick="sendPushManual()">送信する</button>
             <button class="btn btn-o" onclick="loadPushCount()">購読者数を更新</button>
             <span id="push-count" style="color:var(--muted);font-size:.85rem"></span>
+          </div>
+          <div style="margin-top:1.5rem">
+            <h3 style="font-size:.95rem">⏰ 予約中の通知</h3>
+            <div id="push-sched-list" style="font-size:.86rem;color:var(--muted)">読み込み中…</div>
+            <div style="margin-top:.6rem"><button class="btn btn-o btn-sm" onclick="loadScheduledPushes()">予約一覧を更新</button></div>
           </div>
         </div>
       </div>
@@ -2055,6 +2077,7 @@ async function goView(key) {
     document.getElementById('dash-contributor-content').style.display = isAdmin ? 'none' : 'block';
     if (isAdmin) { renderDash(); refreshTodayData(); } else renderContributorDashboard();
   }
+  if (key==='push')      { loadPushCount(); loadScheduledPushes(); }
   if (key==='contacts')  renderContacts();
   if (key==='tips')      renderTips();
   if (key==='backup')    renderBackupView();
@@ -3895,6 +3918,7 @@ function getFormData() {
     accessPassword: document.getElementById('f-unlisted').checked ? document.getElementById('f-access-pw').value.trim() : '',
     sendNewsletter: document.getElementById('f-newsletter') ? (document.getElementById('f-newsletter').checked && !document.getElementById('f-unlisted').checked) : false,
     sendPush: document.getElementById('f-push') ? (document.getElementById('f-push').checked && !document.getElementById('f-unlisted').checked) : false,
+    pushType: document.getElementById('f-push-type') ? document.getElementById('f-push-type').value : 'auto',
     body:      getBodyHtml()
   };
 }
@@ -3937,6 +3961,7 @@ function setFormData(d) {
   toggleUnlistedField();
   if (document.getElementById('f-newsletter')) document.getElementById('f-newsletter').checked = (d.sendNewsletter !== false) && !d.unlisted;
   if (document.getElementById('f-push')) document.getElementById('f-push').checked = (d.sendPush !== false) && !d.unlisted;
+  if (document.getElementById('f-push-type')) document.getElementById('f-push-type').value = d.pushType || 'auto';
   updatePubBtnLabel();
 }
 
@@ -4023,6 +4048,7 @@ async function pubArticle() {
       await queueTranslations(editingId, d, prevArt);
       toast(goingLive ? '記事を公開しました ✅' : (scheduleOn ? '予約日時を更新しました ⏰' : '記事を更新しました ✅'));
       if (goingLive) { sendNewsletterForArticle(Object.assign({ id: editingId }, d)); sendPushForArticle(Object.assign({ id: editingId }, d)); }
+      else if (scheduleOn && d.sendPush && !d.unlisted) { schedulePushForArticle(Object.assign({ id: editingId, sendPush: true }, d), d.createdAt); }
     } else {
       if (!scheduleOn) d.createdAt = window._ts();
       if (_role === 'contributor' && window._auth && window._auth.currentUser) {
@@ -4033,6 +4059,7 @@ async function pubArticle() {
       toast((d.deliveryMode==='stock'||d.deliveryMode==='reserve') ? 'ストックに保存しました 📦（「📅 定期配信」で枠に入れると公開されます）' : (scheduleOn ? '予約投稿を設定しました ⏰' : '記事を公開しました ✅'));
       if (editingDraftId) { delDraft(editingDraftId); editingDraftId = null; } // 下書きから公開した場合は元の下書きを消す
       if (scheduleOn) {
+        if (!d.unlisted && d.sendPush) schedulePushForArticle(Object.assign({ id: newArtRef.id, sendPush: true }, d), d.createdAt);
         if (!d.unlisted && d.sendNewsletter) toast('予約投稿のため、公開時刻になったら記事一覧の📧ボタンからメールマガジンを配信してください', 'warn');
       } else {
         sendNewsletterForArticle(Object.assign({ id: newArtRef.id }, d));
@@ -5130,20 +5157,83 @@ async function loadPushCount() {
   el.textContent = (res && res.ok) ? ('購読者 ' + res.count + '人') : '購読者数を取得できませんでした';
 }
 
+// 通知の文面を決める（auto＝まだ送っていなければ新規、送信済みなら更新）
+function pushMessageFor(articleData) {
+  var pt = articleData.pushType || 'auto';
+  var type = pt;
+  if (pt === 'auto') type = articleData.pushSentAt ? 'update' : 'new';
+  return {
+    type: type,
+    body: (type === 'update') ? '記事を更新しました' : '新しい記事が公開されました'
+  };
+}
+
+function articlePushImage(a) {
+  return (a && a.thumbnail) ? a.thumbnail : '';
+}
+
 // 記事公開時にプッシュ通知を送る。新規公開・承認・AI投稿から呼ばれる。
 async function sendPushForArticle(articleData) {
   if (!articleData) return;
   if (articleData.unlisted) return;
   if (['stock','reserve','scheduled'].indexOf(articleData.deliveryMode) >= 0) return;
   if (articleData.sendPush === false) return;
+  var msg = pushMessageFor(articleData);
   var res = await sendPushGas({
     action: 'send',
     title: articleData.title || 'アンカツ＋',
-    body: '新しい記事が公開されました',
-    url: articlePushUrl(articleData)
+    body: msg.body,
+    url: articlePushUrl(articleData),
+    image: articlePushImage(articleData)
   });
-  if (res && res.ok) toast('プッシュ通知を' + (res.sent || 0) + '人に送信しました 🔔');
-  else if (res && res.error) toast('プッシュ通知: ' + res.error, 'warn');
+  if (res && res.ok) {
+    toast('プッシュ通知を' + (res.sent || 0) + '人に送信しました 🔔');
+    if (articleData.id && window._updateDoc) {
+      try { await window._updateDoc('articles', articleData.id, { pushSentAt: window._ts() }); } catch (e) { console.warn(e); }
+    }
+  } else if (res && res.error) toast('プッシュ通知: ' + res.error, 'warn');
+}
+
+// 予約日時にプッシュ通知を予約する（予約投稿の公開時刻など）
+async function schedulePushForArticle(articleData, whenIso) {
+  if (!articleData || !whenIso) return;
+  if (articleData.unlisted) return;
+  if (articleData.sendPush === false) return;
+  var msg = pushMessageFor(articleData);
+  var res = await sendPushGas({
+    action: 'schedule',
+    sendAt: new Date(whenIso).toISOString(),
+    title: articleData.title || 'アンカツ＋',
+    body: msg.body,
+    url: articlePushUrl(articleData),
+    image: articlePushImage(articleData)
+  });
+  if (res && res.ok) toast('プッシュ通知を ' + new Date(whenIso).toLocaleString('ja-JP') + ' に予約しました ⏰');
+  else if (res && res.error) toast('プッシュ通知の予約: ' + res.error, 'warn');
+}
+
+async function loadScheduledPushes() {
+  var el = document.getElementById('push-sched-list');
+  if (!el || !PUSH_GAS_URL) return;
+  var res = await sendPushGas({ action: 'scheduled' });
+  if (!res || !res.ok) { el.textContent = '予約を取得できませんでした'; return; }
+  var items = res.items || [];
+  if (!items.length) { el.textContent = '予約中の通知はありません'; return; }
+  el.innerHTML = items.map(function(it){
+    var d = new Date(it.sendAt);
+    var label = isNaN(d) ? it.sendAt : d.toLocaleString('ja-JP');
+    return '<div style="display:flex;gap:.6rem;align-items:center;padding:.35rem 0;border-bottom:1px solid var(--border);flex-wrap:wrap">'
+      + '<span style="color:var(--text);font-weight:600">' + escapeHtml(label) + '</span>'
+      + '<span>' + escapeHtml(it.title || '') + '</span>'
+      + '<button class="btn btn-o btn-sm" onclick="cancelScheduledPush(\'' + it.id + '\')">取消</button></div>';
+  }).join('');
+}
+
+async function cancelScheduledPush(id) {
+  if (!confirm('この予約通知を取り消しますか？')) return;
+  var res = await sendPushGas({ action: 'cancel', id: id });
+  if (res && res.ok) { toast('取り消しました'); loadScheduledPushes(); }
+  else toast('取り消せませんでした', 'warn');
 }
 
 function sendPushManualForArticle(id) {
@@ -5159,9 +5249,20 @@ async function sendPushManual() {
   var t = document.getElementById('push-title').value.trim();
   var b = document.getElementById('push-body').value.trim();
   var u = document.getElementById('push-url').value.trim();
+  var img = document.getElementById('push-image') ? document.getElementById('push-image').value.trim() : '';
+  var when = document.getElementById('push-when') ? document.getElementById('push-when').value : '';
   if (!t) { toast('タイトルを入れてください', 'warn'); return; }
+  if (when) {
+    var d = new Date(when);
+    if (isNaN(d)) { toast('予約日時が正しくありません', 'warn'); return; }
+    if (!confirm(d.toLocaleString('ja-JP') + ' にプッシュ通知を予約します。よろしいですか？')) return;
+    var r2 = await sendPushGas({ action:'schedule', sendAt: d.toISOString(), title:t, body:b, url:u, image:img });
+    if (r2 && r2.ok) { toast('予約しました ⏰'); loadScheduledPushes(); }
+    else toast('予約できませんでした: ' + ((r2 && r2.error) || ''), 'error');
+    return;
+  }
   if (!confirm('プッシュ通知を送信します。よろしいですか？')) return;
-  var res = await sendPushGas({ action:'send', title:t, body:b, url:u });
+  var res = await sendPushGas({ action:'send', title:t, body:b, url:u, image:img });
   if (res && res.ok) { toast('送信しました（成功' + res.sent + ' / 失敗' + res.failed + '）🔔'); loadPushCount(); }
   else toast('送信できませんでした: ' + ((res && res.error) || ''), 'error');
 }
